@@ -1,0 +1,54 @@
+import { Module, Logger, OnModuleInit } from '@nestjs/common';
+import { ConfigModule, ConfigService } from '@nestjs/config';
+import { MongooseModule, InjectConnection } from '@nestjs/mongoose';
+import { Connection } from 'mongoose';
+import { DragonflyModule } from './dragonfly.module';
+import { PostgresConfigModule } from './postgres-config.module';
+
+@Module({
+  imports: [
+    MongooseModule.forRootAsync({
+      imports: [ConfigModule],
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => {
+        const logger = new Logger('MongoDB');
+        const uri = config.get<string>('MONGO_URI');
+
+        return {
+          uri,
+          connectionFactory: (connection: Connection) => {
+            if (connection.readyState === 1) {
+              logger.log(`Connected to MongoDB (${connection.name})`);
+            }
+            connection.on('connected', () => {
+              logger.log(`Connected to MongoDB (${connection.name})`);
+            });
+            connection.on('disconnected', () => {
+              logger.warn('MongoDB disconnected');
+            });
+            connection.on('error', (err) => {
+              logger.error(`MongoDB connection error: ${err.message}`);
+            });
+            return connection;
+          },
+        };
+      },
+    }),
+    DragonflyModule,
+    // PostgresConfigModule,
+  ],
+  exports: [MongooseModule, DragonflyModule],
+})
+export class DatabaseModule implements OnModuleInit {
+  private readonly logger = new Logger(DatabaseModule.name);
+
+  constructor(@InjectConnection() private readonly mongoConnection: Connection) {}
+
+  onModuleInit() {
+    if (this.mongoConnection.readyState === 1) {
+      this.logger.log(
+        `MongoDB connection verified on host: ${this.mongoConnection.host}`,
+      );
+    }
+  }
+}

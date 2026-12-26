@@ -1,0 +1,42 @@
+export enum UserRole {
+  SUPER_ADMIN = 'super_admin',
+  ADMIN = 'admin',
+  OPERATOR = 'operator',
+  USER = 'user',
+}
+
+export enum Permission {
+  DASHBOARD_READ = 'dashboard:read',
+  USER_MANAGE = 'user:manage',
+  USER_READ = 'user:read',
+  ROLE_MANAGE = 'role:manage',
+  AUDIT_READ = 'audit:read',
+  CONTENT_READ = 'content:read',
+  CONTENT_MANAGE = 'content:manage',
+  FAQ_MANAGE = 'faq:manage',
+  NEWS_QUESTIONS_MANAGE = 'news_questions:manage',
+  HOME_MANAGE = 'home:manage',
+  HOME_BANNER_MANAGE = 'home_banner:manage',
+  HOME_TESTIMONIAL_MANAGE = 'home_testimonial:manage',
+  HOME_MEDIA_MANAGE = 'home_media:manage',
+  HOME_BENEFIT_MANAGE = 'home_benefit:manage',
+  BRANCH_MANAGE = 'branch:manage',
+  REVIEW_MANAGE = 'review:manage',
+  MEDIA_UPLOAD = 'media:upload',
+  BRAND_MANAGE = 'brand:manage',
+  CAR_MANAGE = 'car:manage',
+  CAR_MODEL_MANAGE = 'car_model:manage',
+  PRODUCT_MANAGE = 'product:manage',
+  PRODUCT_EDIT = 'product:edit',
+  CATALOG_MANAGE = 'catalog:manage',
+  INSTALLMENT_MANAGE = 'installment:manage',
+  PRICE_UPDATE = 'price:update',
+  NAVIGATION_MANAGE = 'navigation:manage',
+  MENU_MANAGE = 'menu:manage',
+  SLIDER_MANAGE = 'slider:manage',
+  FOOTER_MANAGE = 'footer:manage',
+  API_KEY_MANAGE = 'api_key:manage',
+  SEO_MANAGE = 'seo:manage',
+}
+
+export const ALL_PERMISSIONS = Object.values(Permission);

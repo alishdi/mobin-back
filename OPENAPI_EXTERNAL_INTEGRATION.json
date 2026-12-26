@@ -1,0 +1,971 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Mobin Khodro — Single Canonical Vehicle Price API",
+    "version": "2.3.0",
+    "description": "Exactly one CarModel.price is used by public website, internal admin and CEO API. API-key updates modify the same public website price. All amounts are integer Toman."
+  },
+  "servers": [
+    {
+      "url": "https://YOUR-DOMAIN/api/v1"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "ExternalApiKey": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "x-api-key"
+      },
+      "AdminBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    },
+    "schemas": {
+      "PriceInput": {
+        "type": "object",
+        "required": [
+          "price"
+        ],
+        "properties": {
+          "price": {
+            "type": "integer",
+            "minimum": 0,
+            "example": 12500000000,
+            "description": "Integer Toman (TOMAN); do not convert to Rial"
+          }
+        }
+      },
+      "CategoryInput": {
+        "type": "object",
+        "required": [
+          "code",
+          "title"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "domestic",
+              "imported"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          }
+        }
+      },
+      "CreateModelInput": {
+        "type": "object",
+        "required": [
+          "productType",
+          "brandName",
+          "carName",
+          "title"
+        ],
+        "properties": {
+          "productType": {
+            "type": "string",
+            "enum": [
+              "domestic",
+              "imported"
+            ]
+          },
+          "brandName": {
+            "type": "string"
+          },
+          "carName": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "year": {
+            "type": "integer",
+            "minimum": 1900,
+            "maximum": 2100
+          },
+          "externalCode": {
+            "type": "string"
+          }
+        }
+      },
+      "BulkSyncInput": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "required": [
+                "identifier"
+              ],
+              "properties": {
+                "identifier": {
+                  "type": "string"
+                },
+                "externalCode": {
+                  "type": "string"
+                },
+                "price": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "isActive": {
+                  "type": "boolean"
+                },
+                "isAvailable": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "paths": {
+    "/external/catalog/categories": {
+      "get": {
+        "security": [
+          {
+            "ExternalApiKey": []
+          }
+        ],
+        "x-required-scope": "catalog:read",
+        "summary": "List active categories",
+        "responses": {
+          "200": {
+            "description": "Categories"
+          },
+          "401": {
+            "description": "Invalid key or missing scope"
+          }
+        }
+      },
+      "post": {
+        "security": [
+          {
+            "ExternalApiKey": []
+          }
+        ],
+        "x-required-scope": "catalog:write",
+        "summary": "Upsert domestic/imported category metadata",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CategoryInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved"
+          },
+          "400": {
+            "description": "Invalid category"
+          }
+        }
+      }
+    },
+    "/external/catalog/brands": {
+      "get": {
+        "security": [
+          {
+            "ExternalApiKey": []
+          }
+        ],
+        "x-required-scope": "catalog:read",
+        "parameters": [
+          {
+            "name": "search",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Brands"
+          }
+        }
+      },
+      "post": {
+        "summary": "Create or reactivate a brand",
+        "description": "Requires catalog:write.",
+        "security": [
+          {
+            "ExternalApiKey": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "productType"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "productType": {
+                    "type": "string",
+                    "enum": [
+                      "domestic",
+                      "imported"
+                    ]
+                  },
+                  "slug": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Brand created or already exists"
+          },
+          "401": {
+            "description": "Missing, invalid or insufficient API key"
+          }
+        }
+      }
+    },
+    "/external/catalog/cars": {
+      "get": {
+        "security": [
+          {
+            "ExternalApiKey": []
+          }
+        ],
+        "x-required-scope": "catalog:read",
+        "parameters": [
+          {
+            "name": "search",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cars"
+          }
+        }
+      },
+      "post": {
+        "summary": "Create a car under a brand",
+        "description": "Requires catalog:write.",
+        "security": [
+          {
+            "ExternalApiKey": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "brandName",
+                  "productType"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "brandName": {
+                    "type": "string"
+                  },
+                  "productType": {
+                    "type": "string",
+                    "enum": [
+                      "domestic",
+                      "imported"
+                    ]
+                  },
+                  "slug": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Car created or already exists"
+          },
+          "401": {
+            "description": "Missing, invalid or insufficient API key"
+          }
+        }
+      }
+    },
+    "/external/catalog/models": {
+      "get": {
+        "security": [
+          {
+            "ExternalApiKey": []
+          }
+        ],
+        "x-required-scope": "catalog:read",
+        "parameters": [
+          {
+            "name": "search",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Models with Mobin and website prices"
+          }
+        }
+      },
+      "post": {
+        "security": [
+          {
+            "ExternalApiKey": []
+          }
+        ],
+        "x-required-scope": "catalog:write",
+        "summary": "Create model and auto-create brand/car when needed",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateModelInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          }
+        }
+      }
+    },
+    "/external/catalog/models/{identifier}": {
+      "patch": {
+        "security": [
+          {
+            "ExternalApiKey": []
+          }
+        ],
+        "x-required-scope": "catalog:write",
+        "parameters": [
+          {
+            "name": "identifier",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Updated model metadata"
+          }
+        }
+      }
+    },
+    "/external/catalog/models/{identifier}/status": {
+      "patch": {
+        "security": [
+          {
+            "ExternalApiKey": []
+          }
+        ],
+        "x-required-scope": "catalog:write",
+        "parameters": [
+          {
+            "name": "identifier",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Updated status"
+          }
+        }
+      }
+    },
+    "/external/catalog/models/{identifier}/price": {
+      "get": {
+        "summary": "Get the single current website price for a vehicle model",
+        "description": "Returns CarModel.price, the exact price used by the public Mobin Khodro website. Requires pricing:read.",
+        "security": [
+          {
+            "ExternalApiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "identifier",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current website price and update timestamp"
+          },
+          "401": {
+            "description": "Missing, invalid or insufficient API key"
+          },
+          "404": {
+            "description": "Model not found"
+          }
+        }
+      },
+      "patch": {
+        "summary": "Update the single current website price",
+        "description": "Updates the same CarModel.price field served by the public website. There is no separate CEO/website price. Requires pricing:write.",
+        "security": [
+          {
+            "ExternalApiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "identifier",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PriceInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Website price updated and history recorded"
+          },
+          "400": {
+            "description": "Invalid price"
+          },
+          "401": {
+            "description": "Missing or insufficient API key"
+          },
+          "404": {
+            "description": "Model not found"
+          }
+        }
+      }
+    },
+    "/external/catalog/models/{identifier}/price-history": {
+      "get": {
+        "summary": "Get price change history for the single website price",
+        "description": "Returns the history of the same canonical price used by the public website. Requires pricing:read.",
+        "security": [
+          {
+            "ExternalApiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "identifier",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 30,
+              "maximum": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated price history"
+          },
+          "401": {
+            "description": "Missing or insufficient API key"
+          },
+          "404": {
+            "description": "Model not found"
+          }
+        },
+        "x-required-scope": "pricing:read"
+      }
+    },
+    "/external/catalog/bulk-sync": {
+      "post": {
+        "security": [
+          {
+            "ExternalApiKey": []
+          }
+        ],
+        "x-required-scopes": [
+          "catalog:write",
+          "pricing:write"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkSyncInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Per-item result; batch is not atomic"
+          }
+        }
+      }
+    },
+    "/admin/catalog/models/{identifier}/prices": {
+      "get": {
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ],
+        "x-required-permission": "price:update",
+        "responses": {
+          "200": {
+            "description": "Read the single current price"
+          }
+        },
+        "deprecated": true,
+        "description": "Deprecated compatibility alias. The application has one canonical website price only. Use the singular /price endpoint; there are no separate CEO and Mobin prices.",
+        "summary": "Deprecated compatibility alias for the single website price"
+      }
+    },
+    "/admin/catalog/models/{identifier}/prices/{source}": {
+      "patch": {
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ],
+        "x-required-permission": "price:update",
+        "parameters": [
+          {
+            "name": "identifier",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "source",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "mobin",
+                "external"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PriceInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated selected price source"
+          }
+        },
+        "deprecated": true,
+        "description": "Deprecated compatibility alias. The application has one canonical website price only. Use the singular /price endpoint; there are no separate CEO and Mobin prices.",
+        "summary": "Deprecated compatibility alias for the single website price"
+      }
+    },
+    "/external/catalog/models/{identifier}/prices": {
+      "get": {
+        "deprecated": true,
+        "summary": "Deprecated compatibility alias for the single current website price",
+        "security": [
+          {
+            "ExternalApiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "identifier",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Single current website price"
+          }
+        },
+        "description": "Deprecated compatibility alias. The application has one canonical website price only. Use the singular /price endpoint; there are no separate CEO and Mobin prices."
+      }
+    },
+    "/external/catalog/models/{identifier}/prices/{source}": {
+      "patch": {
+        "deprecated": true,
+        "summary": "Deprecated compatibility alias; both old source values update the same website price",
+        "description": "Deprecated compatibility alias. The application has one canonical website price only. Use the singular /price endpoint; there are no separate CEO and Mobin prices.",
+        "security": [
+          {
+            "ExternalApiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "identifier",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "source",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "mobin",
+                "external"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PriceInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Single website price updated"
+          }
+        }
+      }
+    },
+    "/external/catalog/models/{identifier}/installment-plan": {
+      "put": {
+        "summary": "Upsert installment plan for a model",
+        "description": "Requires catalog:write.",
+        "security": [
+          {
+            "ExternalApiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "identifier",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "firstDownPayment",
+                  "tiers"
+                ],
+                "properties": {
+                  "firstDownPayment": {
+                    "type": "number"
+                  },
+                  "guarantorStatus": {
+                    "type": "string"
+                  },
+                  "deliveryStatus": {
+                    "type": "string"
+                  },
+                  "isActive": {
+                    "type": "boolean"
+                  },
+                  "tiers": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "months",
+                        "monthlyInstallment"
+                      ],
+                      "properties": {
+                        "months": {
+                          "type": "integer"
+                        },
+                        "monthlyInstallment": {
+                          "type": "number"
+                        },
+                        "secondDownPaymentAfter2Months": {
+                          "type": "number"
+                        },
+                        "secondDownPaymentAfter7Months": {
+                          "type": "number"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Installment plan saved"
+          },
+          "401": {
+            "description": "Insufficient scope"
+          }
+        }
+      }
+    },
+    "/admin/catalog/pricing/models": {
+      "get": {
+        "summary": "Admin list of models for price management",
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Models with the single current price"
+          },
+          "403": {
+            "description": "price:update permission required"
+          }
+        }
+      }
+    },
+    "/admin/catalog/models/{identifier}/prices/history": {
+      "get": {
+        "summary": "Admin price history for both sources",
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "identifier",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 30
+            }
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "mobin",
+                "external"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Price history page"
+          }
+        },
+        "deprecated": true,
+        "description": "Deprecated compatibility alias. The application has one canonical website price only. Use the singular /price endpoint; there are no separate CEO and Mobin prices."
+      }
+    },
+    "/admin/catalog/models/{identifier}/price": {
+      "get": {
+        "summary": "Get the single website price (admin JWT)",
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "identifier",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current website price"
+          }
+        }
+      },
+      "patch": {
+        "summary": "Update the single website price (admin JWT)",
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "identifier",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PriceInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated website price and history"
+          }
+        }
+      }
+    },
+    "/admin/catalog/dashboard/stats": {
+      "get": {
+        "summary": "Read active public vehicle listings and catalog counts",
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Total and active car/model counts from MongoDB"
+          },
+          "403": {
+            "description": "dashboard:read permission required"
+          }
+        },
+        "description": "Counts active CarModel listings whose parent Car and Brand are active, matching the public catalog hierarchy."
+      }
+    }
+  }
+}
