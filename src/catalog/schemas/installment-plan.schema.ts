@@ -43,6 +43,14 @@ export class InstallmentPlan {
   @Prop({ required: true })
   firstDownPayment: number;
 
+  @ApiProperty({ example: 1000000000 })
+  @Prop({ type: Number, required: true, default: 0, min: 0 })
+  secondDownPaymentAfter2Months: number;
+
+  @ApiProperty({ example: 500000000 })
+  @Prop({ type: Number, required: true, default: 0, min: 0 })
+  secondDownPaymentAfter7Months: number;
+
   @ApiProperty({ example: 'بدون ضامن' })
   @Prop({ default: 'بدون ضامن' })
   guarantorStatus: string;

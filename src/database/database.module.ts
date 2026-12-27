@@ -44,11 +44,24 @@ export class DatabaseModule implements OnModuleInit {
 
   constructor(@InjectConnection() private readonly mongoConnection: Connection) {}
 
-  onModuleInit() {
-    if (this.mongoConnection.readyState === 1) {
-      this.logger.log(
-        `MongoDB connection verified on host: ${this.mongoConnection.host}`,
+  async onModuleInit() {
+    if (this.mongoConnection.readyState !== 1 || !this.mongoConnection.db) {
+      throw new Error('MongoDB connection is not ready.');
+    }
+
+    // MongoDB multi-document transactions require a replica set or mongos.
+    // Fail fast at startup instead of allowing an API mutation to partially run
+    // and fail only when it attempts to start a transaction.
+    const hello: any = await this.mongoConnection.db.admin().command({ hello: 1 });
+    const supportsTransactions = Boolean(hello?.setName) || hello?.msg === 'isdbgrid';
+    if (!supportsTransactions) {
+      throw new Error(
+        'MongoDB transaction support is required. Configure MONGO_URI with replicaSet=rs0 and run MongoDB as a replica set (or use a sharded cluster).',
       );
     }
+
+    this.logger.log(
+      `MongoDB transaction-capable topology verified (${hello?.setName || 'mongos'}) on host: ${this.mongoConnection.host}`,
+    );
   }
 }

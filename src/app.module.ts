@@ -14,6 +14,7 @@ import { AdminModule } from './admin/admin.module';
 import { ExternalCatalogModule } from './catalog/external-catalog.module';
 import { ContentModule } from './content/content.module';
 import { BranchesModule } from './branches/branches.module';
+import { ConsultationRequestsModule } from './consultation-requests/consultation-requests.module';
 
 @Module({
   imports: [
@@ -37,7 +38,8 @@ import { BranchesModule } from './branches/branches.module';
     AdminModule,
     ExternalCatalogModule,
     ContentModule,
-    BranchesModule
+    BranchesModule,
+    ConsultationRequestsModule
   ],
   providers: [
     {

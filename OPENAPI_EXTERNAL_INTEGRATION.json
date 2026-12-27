@@ -580,7 +580,9 @@
           "200": {
             "description": "Per-item result; batch is not atomic"
           }
-        }
+        },
+        "description": "Atomic all-or-nothing batch. All identifiers and values are validated before writes. Model updates and all price-history inserts commit in one MongoDB transaction. Any failure aborts and rolls back the entire batch; partial success is not returned. Requires MongoDB replica set or sharded cluster.",
+        "summary": "Atomic bulk catalog synchronization (all commit or all rollback)"
       }
     },
     "/admin/catalog/models/{identifier}/prices": {

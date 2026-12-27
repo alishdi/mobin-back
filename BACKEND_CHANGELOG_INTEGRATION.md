@@ -16,3 +16,11 @@
 ## Important data note
 - Existing legacy SourcePrice values are not automatically copied into `CarModel.price`. Review any old experimental records manually before cleanup.
 - Price update does not automatically recalculate installment plans.
+
+
+## V6.0.6 — درخواست مشاوره خرید خودرو
+- ماژول مستقل ثبت درخواست مشاوره از سایت اضافه شد.
+- API مدیریت ادمین با فیلتر، جست‌وجو، pagination و شمارش وضعیت‌ها اضافه شد.
+- تاریخچه غیرقابل‌حذف پیگیری، یادداشت ادمین، مسئول پیگیری و زمان آخرین پیگیری ذخیره می‌شود.
+- مجوز `consultation:manage` اضافه شد.
+- جزئیات قرارداد API در `CONSULTATION_REQUESTS_API.md` ثبت شده است.

@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsBoolean, IsNumber, IsOptional, IsString, MaxLength, Min, MinLength } from 'class-validator';
+import { Allow, IsBoolean, IsNumber, IsOptional, IsString, MaxLength, Min, MinLength } from 'class-validator';
 import { Transform, Type } from 'class-transformer';
 
 export class UpsertHomeBannerDto {
@@ -57,4 +57,24 @@ export class UpsertHomeBannerDto {
   @Transform(({ value }) => value === 'false' || value === '0' || value === 0 ? false : value === 'true' || value === '1' || value === 1 ? true : value)
   @IsBoolean()
   isActive?: boolean;
+
+  // Compatibility-only fields returned by older/shared homepage admin forms.
+  // They are accepted to avoid rejecting a full GET response, but the controller
+  // deliberately never persists them to the banner document.
+  @IsOptional() @Allow() name?: unknown;
+  @IsOptional() @Allow() location?: unknown;
+  @IsOptional() @Allow() quote?: unknown;
+  @IsOptional() @Allow() rating?: unknown;
+  @IsOptional() @Allow() number?: unknown;
+  @IsOptional() @Allow() section?: unknown;
+  @IsOptional() @Allow() step?: unknown;
+  @IsOptional() @Allow() icon?: unknown;
+  @IsOptional() @Allow() eyebrow?: unknown;
+  @IsOptional() @Allow() subtitle?: unknown;
+  @IsOptional() @Allow() description?: unknown;
+  @IsOptional() @Allow() logo?: unknown;
+  @IsOptional() @Allow() url?: unknown;
+  @IsOptional() @Allow() _id?: unknown;
+  @IsOptional() @Allow() createdAt?: unknown;
+  @IsOptional() @Allow() updatedAt?: unknown;
 }

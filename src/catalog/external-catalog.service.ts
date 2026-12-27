@@ -4,7 +4,8 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { FilterQuery, Model, Types } from 'mongoose';
+import { Connection, ClientSession, FilterQuery, Model, Types } from 'mongoose';
+import { InjectConnection } from '@nestjs/mongoose';
 import {
   ApiKeyDocument,
   generateApiKeyPair,
@@ -96,6 +97,7 @@ function resolveVehicleDisplayTitle(
 @Injectable()
 export class ExternalCatalogService {
   constructor(
+    @InjectConnection() private readonly connection: Connection,
     @InjectModel('ApiKey')
     private readonly apiKeyModel: Model<ApiKeyDocument>,
     @InjectModel(ProductType.name)
@@ -112,10 +114,33 @@ export class ExternalCatalogService {
     private readonly priceHistoryModel: Model<any>,
   ) {}
 
+  /**
+   * All multi-document mutations use a MongoDB transaction. The deployment must
+   * run MongoDB as a replica set (or sharded cluster); standalone MongoDB is not
+   * sufficient. withTransaction retries transient transaction errors.
+   */
+  private async inTransaction<T>(work: (session: ClientSession) => Promise<T>): Promise<T> {
+    const session = await this.connection.startSession();
+    try {
+      let result: T;
+      await session.withTransaction(async () => {
+        result = await work(session);
+      }, {
+        readConcern: { level: 'snapshot' },
+        writeConcern: { w: 'majority' },
+        readPreference: 'primary',
+      });
+      return result!;
+    } finally {
+      await session.endSession();
+    }
+  }
+
   private async ensureUniqueSlug(
     model: Model<any>,
     desiredSlug: string,
     excludeId?: Types.ObjectId,
+    session?: ClientSession,
   ): Promise<string> {
     let candidate = desiredSlug;
     let counter = 1;
@@ -125,7 +150,7 @@ export class ExternalCatalogService {
       if (excludeId) {
         query._id = { $ne: excludeId };
       }
-      const exists = await model.exists(query).exec();
+      const exists = await model.exists(query).session(session || null).exec();
       if (!exists) return candidate;
       counter += 1;
       candidate = `${desiredSlug}-${counter}`;
@@ -215,6 +240,7 @@ export class ExternalCatalogService {
 
   private async findModelByIdentifier(
     identifier: string,
+    session?: ClientSession,
   ): Promise<CarModelDocument> {
     const clean = decodeURIComponent(String(identifier || '')).trim();
     if (!clean) {
@@ -222,7 +248,7 @@ export class ExternalCatalogService {
     }
 
     if (Types.ObjectId.isValid(clean)) {
-      const byId = await this.carModelEntity.findById(clean).exec();
+      const byId = await this.carModelEntity.findById(clean).session(session || null).exec();
       if (byId) return byId;
     }
 
@@ -230,6 +256,7 @@ export class ExternalCatalogService {
       .findOne({
         $or: [{ externalCode: clean }, { slug: clean }],
       })
+      .session(session || null)
       .exec();
 
     if (!doc) {
@@ -250,40 +277,69 @@ export class ExternalCatalogService {
     };
   }
 
-  async updateModelPrice(identifier: string, price: number, actor: string, channel: 'external-api' | 'admin-panel' | 'external-bulk-sync' = 'external-api') {
-    const model = await this.findModelByIdentifier(identifier);
+  async updateModelPrice(
+    identifier: string,
+    price: number,
+    actor: string,
+    channel: 'external-api' | 'admin-panel' | 'external-bulk-sync' = 'external-api',
+  ) {
     const amount = Number(price);
-    if (!Number.isFinite(amount) || amount < 0) {
-      throw new BadRequestException('قیمت باید عدد معتبر و غیرمنفی باشد');
+    if (!Number.isSafeInteger(amount) || amount < 0) {
+      throw new BadRequestException('قیمت باید عدد صحیح و غیرمنفی به تومان باشد');
     }
 
-    const previousPrice = Number(model.price || 0);
-    if (previousPrice !== amount) {
-      model.price = amount;
-      await model.save();
-      await this.priceHistoryModel.create({
-        carModel: model._id,
-        identifier: model.externalCode || model.slug,
-        previousPrice,
-        newPrice: amount,
-        source: channel,
-        changedBy: actor || 'system',
-        changedAt: new Date(),
-      });
-    }
+    return this.inTransaction(async (session) => {
+      const model = await this.findModelByIdentifier(identifier, session);
+      const previousPrice = Number(model.price || 0);
+      if (previousPrice !== amount) {
+        const updated = await this.carModelEntity.findOneAndUpdate(
+          { _id: model._id, price: previousPrice },
+          { $set: { price: amount } },
+          { new: true, runValidators: true, session, context: 'query' },
+        ).exec();
 
-    return {
-      ok: true,
-      model: {
-        _id: model._id,
-        externalCode: model.externalCode || null,
-        title: model.title,
-        slug: model.slug,
-        price: Number(model.price || 0),
-        currency: 'TOMAN',
-        updatedAt: (model as any).updatedAt || null,
-      },
-    };
+        // A concurrent writer changed the price after our snapshot. Abort rather
+        // than silently overwriting a newer price.
+        if (!updated) {
+          throw new BadRequestException('قیمت هم‌زمان توسط کاربر دیگری تغییر کرده است؛ اطلاعات را مجدداً دریافت کنید');
+        }
+
+        await this.priceHistoryModel.create([{
+          carModel: model._id,
+          identifier: model.externalCode || model.slug,
+          previousPrice,
+          newPrice: amount,
+          source: channel,
+          changedBy: actor || 'system',
+          changedAt: new Date(),
+        }], { session });
+        return {
+          ok: true,
+          model: {
+            _id: updated._id,
+            externalCode: updated.externalCode || null,
+            title: updated.title,
+            slug: updated.slug,
+            price: Number(updated.price || 0),
+            currency: 'TOMAN',
+            updatedAt: (updated as any).updatedAt || null,
+          },
+        };
+      }
+
+      return {
+        ok: true,
+        model: {
+          _id: model._id,
+          externalCode: model.externalCode || null,
+          title: model.title,
+          slug: model.slug,
+          price: previousPrice,
+          currency: 'TOMAN',
+          updatedAt: (model as any).updatedAt || null,
+        },
+      };
+    });
   }
 
   async listPriceHistory(identifier: string, page = 1, limit = 30) {
@@ -319,19 +375,21 @@ export class ExternalCatalogService {
     const name = String(dto.name || '').trim();
     if (!name) throw new BadRequestException('نام برند الزامی است');
     const productType = normalizeProductType(dto.productType);
-    const category = await this.productTypeModel.findOne({ code: productType }).exec();
-    if (!category) throw new BadRequestException('دسته‌بندی انتخاب‌شده در سیستم تعریف نشده است');
-
-    let brand = await this.brandModel.findOne({ name, productType }).exec();
-    if (!brand) {
-      const slug = await this.ensureUniqueSlug(this.brandModel, dto.slug?.trim() || toSlug(name, 'brand'));
-      brand = await this.brandModel.create({ name, slug, productType, cars: [], isActive: true });
-    } else if (!brand.isActive) {
-      brand.isActive = true;
-      await brand.save();
-    }
-    await this.productTypeModel.updateOne({ _id: category._id }, { $addToSet: { brands: brand._id } }).exec();
-    return { ok: true, item: { _id: brand._id, name: brand.name, slug: brand.slug, productType } };
+    return this.inTransaction(async (session) => {
+      const category = await this.productTypeModel.findOne({ code: productType }).session(session).exec();
+      if (!category) throw new BadRequestException('دسته‌بندی انتخاب‌شده در سیستم تعریف نشده است');
+      let brand = await this.brandModel.findOne({ name, productType }).session(session).exec();
+      if (!brand) {
+        const slug = await this.ensureUniqueSlug(this.brandModel, dto.slug?.trim() || toSlug(name, 'brand'), undefined, session);
+        [brand] = await this.brandModel.create([{ name, slug, productType, cars: [], isActive: true }], { session });
+      } else if (!brand.isActive) {
+        await this.brandModel.updateOne({ _id: brand._id }, { $set: { isActive: true } }, { session }).exec();
+      }
+      await this.productTypeModel.updateOne(
+        { _id: category._id }, { $addToSet: { brands: brand._id } }, { session },
+      ).exec();
+      return { ok: true, item: { _id: brand._id, name: brand.name, slug: brand.slug, productType } };
+    });
   }
 
   async createCar(dto: { name: string; brandName: string; productType: 'domestic' | 'imported'; slug?: string }) {
@@ -339,15 +397,29 @@ export class ExternalCatalogService {
     const brandName = String(dto.brandName || '').trim();
     if (!name || !brandName) throw new BadRequestException('نام خودرو و برند الزامی است');
     const productType = normalizeProductType(dto.productType);
-    const brandResult = await this.upsertBrand({ name: brandName, productType });
-    const brandId = brandResult.item._id;
-    let car = await this.carModel.findOne({ name, brand: brandId }).exec();
-    if (!car) {
-      const slug = await this.ensureUniqueSlug(this.carModel, dto.slug?.trim() || toSlug(`${brandName}-${name}`, 'car'));
-      car = await this.carModel.create({ name, slug, brand: brandId, productType, models: [], isActive: true });
-      await this.brandModel.updateOne({ _id: brandId }, { $addToSet: { cars: car._id } }).exec();
-    }
-    return { ok: true, item: { _id: car._id, name: car.name, slug: car.slug, brand: brandId, productType } };
+
+    return this.inTransaction(async (session) => {
+      const category = await this.productTypeModel.findOne({ code: productType }).session(session).exec();
+      if (!category) throw new BadRequestException('دسته‌بندی انتخاب‌شده در سیستم تعریف نشده است');
+      let brand = await this.brandModel.findOne({ name: brandName, productType }).session(session).exec();
+      if (!brand) {
+        const brandSlug = await this.ensureUniqueSlug(this.brandModel, toSlug(brandName, 'brand'), undefined, session);
+        [brand] = await this.brandModel.create([{ name: brandName, slug: brandSlug, productType, cars: [], isActive: true }], { session });
+      }
+      await this.productTypeModel.updateOne(
+        { _id: category._id }, { $addToSet: { brands: brand._id } }, { session },
+      ).exec();
+
+      let car = await this.carModel.findOne({ name, brand: brand._id }).session(session).exec();
+      if (!car) {
+        const slug = await this.ensureUniqueSlug(this.carModel, dto.slug?.trim() || toSlug(`${brandName}-${name}`, 'car'), undefined, session);
+        [car] = await this.carModel.create([{ name, slug, brand: brand._id, productType, models: [], isActive: true }], { session });
+      }
+      await this.brandModel.updateOne(
+        { _id: brand._id }, { $addToSet: { cars: car._id } }, { session },
+      ).exec();
+      return { ok: true, item: { _id: car._id, name: car.name, slug: car.slug, brand: brand._id, productType } };
+    });
   }
 
   async getAdminPricingModels(search?: string) {
@@ -373,23 +445,45 @@ export class ExternalCatalogService {
     const brandName = String(dto.brandName || '').trim();
     const carName = String(dto.carName || dto.title || '').trim();
     const title = String(dto.title || carName).trim();
+    const year = Number(dto.year);
     if (!brandName || !carName || !title) throw new BadRequestException('brandName، carName و title الزامی هستند');
-    const category = await this.productTypeModel.findOne({ code: productType }).exec();
-    if (!category) throw new BadRequestException('دسته‌بندی داخلی/وارداتی در سیستم تعریف نشده است');
-    let brand = await this.brandModel.findOne({ name: brandName, productType }).exec();
-    if (!brand) {
-      brand = await this.brandModel.create({ name: brandName, slug: await this.ensureUniqueSlug(this.brandModel, toSlug(brandName, 'brand')), productType, cars: [], isActive: true });
-      await this.productTypeModel.updateOne({ _id: category._id }, { $addToSet: { brands: brand._id } }).exec();
-    }
-    let car = await this.carModel.findOne({ name: carName, brand: brand._id }).exec();
-    if (!car) {
-      car = await this.carModel.create({ brand: brand._id, productType, name: carName, slug: await this.ensureUniqueSlug(this.carModel, toSlug(`${brandName}-${carName}`, 'car')), models: [], isActive: true });
-      await this.brandModel.updateOne({ _id: brand._id }, { $addToSet: { cars: car._id } }).exec();
-    }
-    const slug = await this.ensureUniqueSlug(this.carModelEntity, toSlug(title, 'model'));
-    const model = await this.carModelEntity.create({ car: car._id, brand: brand._id, productType, externalCode: dto.externalCode?.trim() || undefined, title, slug, year: Number(dto.year) || new Date().getFullYear(), price: 0, isActive: true, isAvailable: true });
-    await this.carModel.updateOne({ _id: car._id }, { $addToSet: { models: model._id } }).exec();
-    return { ok: true, item: { identifier: model.externalCode || model.slug, id: model._id, title: model.title, slug: model.slug, productType, brandName: brand.name, carName: car.name, price: Number(model.price || 0), currency: 'TOMAN' } };
+    if (!Number.isInteger(year) || year < 1900 || year > 2100) throw new BadRequestException('سال مدل معتبر نیست');
+    const externalCode = dto.externalCode?.trim() || undefined;
+
+    return this.inTransaction(async (session) => {
+      const category = await this.productTypeModel.findOne({ code: productType }).session(session).exec();
+      if (!category) throw new BadRequestException('دسته‌بندی داخلی/وارداتی در سیستم تعریف نشده است');
+      if (externalCode && await this.carModelEntity.exists({ externalCode }).session(session)) {
+        throw new BadRequestException('externalCode قبلاً ثبت شده است');
+      }
+
+      let brand = await this.brandModel.findOne({ name: brandName, productType }).session(session).exec();
+      if (!brand) {
+        const slug = await this.ensureUniqueSlug(this.brandModel, toSlug(brandName, 'brand'), undefined, session);
+        [brand] = await this.brandModel.create([{ name: brandName, slug, productType, cars: [], isActive: true }], { session });
+      } else if (!brand.isActive) {
+        await this.brandModel.updateOne({ _id: brand._id }, { $set: { isActive: true } }, { session }).exec();
+      }
+      await this.productTypeModel.updateOne({ _id: category._id }, { $addToSet: { brands: brand._id } }, { session }).exec();
+
+      let car = await this.carModel.findOne({ name: carName, brand: brand._id }).session(session).exec();
+      if (!car) {
+        const carSlug = await this.ensureUniqueSlug(this.carModel, toSlug(`${brandName}-${carName}`, 'car'), undefined, session);
+        [car] = await this.carModel.create([{ brand: brand._id, productType, name: carName, slug: carSlug, models: [], isActive: true }], { session });
+      } else if (!car.isActive) {
+        await this.carModel.updateOne({ _id: car._id }, { $set: { isActive: true } }, { session }).exec();
+      }
+      await this.brandModel.updateOne({ _id: brand._id }, { $addToSet: { cars: car._id } }, { session }).exec();
+
+      const slug = await this.ensureUniqueSlug(this.carModelEntity, toSlug(title, 'model'), undefined, session);
+      const [model] = await this.carModelEntity.create([{
+        car: car._id, brand: brand._id, productType, externalCode, title, slug, year,
+        price: 0, isActive: true, isAvailable: true,
+      }], { session });
+      await this.carModel.updateOne({ _id: car._id }, { $addToSet: { models: model._id } }, { session }).exec();
+
+      return { ok: true, item: { identifier: model.externalCode || model.slug, id: model._id, title: model.title, slug: model.slug, productType, brandName: brand.name, carName: car.name, price: Number(model.price || 0), currency: 'TOMAN' } };
+    });
   }
 
   async getCatalogDashboardStats() {
@@ -560,7 +654,6 @@ export class ExternalCatalogService {
 
 
   async upsertExternalInstallmentPlan(identifier: string, dto: UpsertInstallmentPlanDto) {
-    const modelDoc = await this.findModelByIdentifier(identifier);
     if (!Array.isArray(dto.tiers) || dto.tiers.length === 0) {
       throw new BadRequestException('حداقل یک دوره اقساط باید ارسال شود');
     }
@@ -571,211 +664,254 @@ export class ExternalCatalogService {
       if (!Number.isInteger(months) || months < 1 || months > 120 || seen.has(months)) {
         throw new BadRequestException('دوره‌های اقساط باید یکتا و بین ۱ تا ۱۲۰ ماه باشند');
       }
-      if (!Number.isFinite(monthly) || monthly < 0) {
-        throw new BadRequestException('مبلغ قسط ماهانه معتبر نیست');
+      if (!Number.isSafeInteger(monthly) || monthly < 0) {
+        throw new BadRequestException('مبلغ قسط ماهانه باید عدد صحیح و غیرمنفی باشد');
       }
       seen.add(months);
     }
-    const payload = {
-      carModel: modelDoc._id,
-      firstDownPayment: Number(dto.firstDownPayment) || 0,
-      guarantorStatus: String(dto.guarantorStatus || 'بدون ضامن').trim(),
-      deliveryStatus: String(dto.deliveryStatus || 'تحویل یک‌ساعته').trim(),
-      isActive: dto.isActive !== false,
-      tiers: dto.tiers.map((tier) => ({
-        months: Number(tier.months),
-        monthlyInstallment: Number(tier.monthlyInstallment),
-        secondDownPaymentAfter2Months: Number(tier.secondDownPaymentAfter2Months) || 0,
-        secondDownPaymentAfter7Months: Number(tier.secondDownPaymentAfter7Months) || 0,
-      })),
-    };
-    const item = await this.installmentPlanModel.findOneAndUpdate(
-      { carModel: modelDoc._id },
-      { $set: payload },
-      { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true },
-    ).lean().exec();
-    return { ok: true, item };
+    if (!Number.isSafeInteger(Number(dto.firstDownPayment)) || Number(dto.firstDownPayment) < 0) {
+      throw new BadRequestException('مبلغ پیش‌پرداخت اول باید عدد صحیح و غیرمنفی باشد');
+    }
+
+    return this.inTransaction(async (session) => {
+      const modelDoc = await this.findModelByIdentifier(identifier, session);
+      const payload = {
+        carModel: modelDoc._id,
+        firstDownPayment: Number(dto.firstDownPayment),
+        secondDownPaymentAfter2Months: Number(dto.secondDownPaymentAfter2Months || 0),
+        secondDownPaymentAfter7Months: Number(dto.secondDownPaymentAfter7Months || 0),
+        guarantorStatus: String(dto.guarantorStatus || 'بدون ضامن').trim(),
+        deliveryStatus: String(dto.deliveryStatus || 'تحویل یک‌ساعته').trim(),
+        isActive: dto.isActive !== false,
+        tiers: dto.tiers.map((tier) => ({
+          months: Number(tier.months),
+          monthlyInstallment: Number(tier.monthlyInstallment),
+          secondDownPaymentAfter2Months: Number(tier.secondDownPaymentAfter2Months || 0),
+          secondDownPaymentAfter7Months: Number(tier.secondDownPaymentAfter7Months || 0),
+        })),
+      };
+      const item = await this.installmentPlanModel.findOneAndUpdate(
+        { carModel: modelDoc._id },
+        { $set: payload },
+        { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true, session },
+      ).lean().exec();
+      return { ok: true, item };
+    });
   }
 
+  /**
+   * Atomic bulk operation: all identifiers and values are validated first, then
+   * every model update and every price-history insert commits in one transaction.
+   * Any error aborts the complete batch; partial-success responses are impossible.
+   */
   async bulkSync(dto: BulkCatalogSyncDto, actor = 'external-bulk-sync') {
-    const results: Array<{
-      identifier: string;
-      ok: boolean;
-      error?: string;
-    }> = [];
+    if (!Array.isArray(dto.items) || dto.items.length < 1 || dto.items.length > 100) {
+      throw new BadRequestException('تعداد آیتم‌ها باید بین ۱ تا ۱۰۰ باشد');
+    }
+    const normalized = dto.items.map((item) => ({
+      ...item,
+      identifier: String(item.identifier || '').trim(),
+      externalCode: item.externalCode?.trim() || undefined,
+    }));
+    if (normalized.some((item) => !item.identifier)) {
+      throw new BadRequestException('شناسه تمام خودروها الزامی است');
+    }
+    const identifiers = normalized.map((item) => item.identifier);
+    if (new Set(identifiers).size !== identifiers.length) {
+      throw new BadRequestException('شناسه تکراری در یک درخواست گروهی مجاز نیست');
+    }
+    for (const item of normalized) {
+      if (item.price !== undefined && (!Number.isSafeInteger(Number(item.price)) || Number(item.price) < 0)) {
+        throw new BadRequestException(`قیمت ارسالی برای ${item.identifier} باید عدد صحیح و غیرمنفی باشد`);
+      }
+    }
+    const externalCodes = normalized.map((x) => x.externalCode).filter(Boolean);
+    if (new Set(externalCodes).size !== externalCodes.length) {
+      throw new BadRequestException('externalCode تکراری در یک درخواست گروهی مجاز نیست');
+    }
 
-    for (const item of dto.items) {
-      try {
-        const modelDoc = await this.findModelByIdentifier(item.identifier);
+    return this.inTransaction(async (session) => {
+      // Resolve and validate the entire batch before performing the first write.
+      const resolved = [];
+      const resolvedIds = new Set<string>();
+      for (const item of normalized) {
+        const model = await this.findModelByIdentifier(item.identifier, session);
+        const id = String(model._id);
+        if (resolvedIds.has(id)) {
+          throw new BadRequestException('یک خودرو با شناسه‌های متفاوت بیش از یک بار در درخواست آمده است');
+        }
+        resolvedIds.add(id);
+        resolved.push({ item, model });
+      }
 
-        if (item.externalCode && item.externalCode.trim()) {
-          modelDoc.externalCode = item.externalCode.trim();
+      // Check requested external codes against models outside this batch.
+      for (const entry of resolved) {
+        if (!entry.item.externalCode) continue;
+        const collision = await this.carModelEntity.findOne({
+          externalCode: entry.item.externalCode,
+          _id: { $ne: entry.model._id },
+        }).session(session).select('_id').lean().exec();
+        if (collision) {
+          throw new BadRequestException(`externalCode "${entry.item.externalCode}" قبلاً برای خودروی دیگری ثبت شده است`);
         }
-        if (typeof item.isActive === 'boolean') {
-          modelDoc.isActive = item.isActive;
-        }
-        if (typeof item.isAvailable === 'boolean') {
-          modelDoc.isAvailable = item.isAvailable;
-        }
+      }
+
+      const historyRows = [];
+      const updatedItems = [];
+      for (const { item, model } of resolved) {
+        const set: Record<string, any> = {};
+        if (item.externalCode) set.externalCode = item.externalCode;
+        if (typeof item.isActive === 'boolean') set.isActive = item.isActive;
+        if (typeof item.isAvailable === 'boolean') set.isAvailable = item.isAvailable;
         if (typeof item.price === 'number') {
-          const previousPrice = Number(modelDoc.price || 0);
+          const previousPrice = Number(model.price || 0);
           if (previousPrice !== item.price) {
-            modelDoc.price = item.price;
-            await this.priceHistoryModel.create({
-              carModel: modelDoc._id,
-              identifier: item.externalCode || modelDoc.externalCode || modelDoc.slug,
+            set.price = item.price;
+            historyRows.push({
+              carModel: model._id,
+              identifier: item.externalCode || model.externalCode || model.slug,
               previousPrice,
               newPrice: item.price,
               source: 'external-bulk-sync',
-              changedBy: 'external-bulk-sync',
+              changedBy: actor || 'external-bulk-sync',
               changedAt: new Date(),
             });
           }
         }
-        await modelDoc.save();
-
-
-
-        results.push({ identifier: item.identifier, ok: true });
-      } catch (err: any) {
-        results.push({
+        if (Object.keys(set).length) {
+          const result = await this.carModelEntity.updateOne(
+            { _id: model._id },
+            { $set: set },
+            { session, runValidators: true },
+          ).exec();
+          if (result.matchedCount !== 1) {
+            throw new NotFoundException(`مدل ${item.identifier} حین همگام‌سازی پیدا نشد`);
+          }
+        }
+        updatedItems.push({
           identifier: item.identifier,
-          ok: false,
-          error: err?.message || 'خطای نامشخص',
+          price: item.price !== undefined ? item.price : Number(model.price || 0),
+          isActive: item.isActive !== undefined ? item.isActive : Boolean(model.isActive),
+          isAvailable: item.isAvailable !== undefined ? item.isAvailable : Boolean(model.isAvailable),
         });
       }
-    }
 
-    return {
-      ok: true,
-      total: dto.items.length,
-      succeeded: results.filter((r) => r.ok).length,
-      failed: results.filter((r) => !r.ok).length,
-      results,
-    };
+      if (historyRows.length) {
+        await this.priceHistoryModel.insertMany(historyRows, { session, ordered: true });
+      }
+      return {
+        ok: true,
+        atomic: true,
+        total: normalized.length,
+        succeeded: normalized.length,
+        failed: 0,
+        items: updatedItems,
+      };
+    });
   }
 
   async updateModelDetails(identifier: string, dto: UpdateModelDetailsDto) {
-    const modelDoc = await this.findModelByIdentifier(identifier);
-
-    const nextProductType = normalizeProductType(
-      dto.productType,
-      modelDoc.productType || 'domestic',
-    );
-
-    const existingCar = modelDoc.car
-      ? await this.carModel.findById(modelDoc.car).exec()
-      : null;
-
-    const existingBrand = modelDoc.brand
-      ? await this.brandModel.findById(modelDoc.brand).exec()
-      : existingCar?.brand
-        ? await this.brandModel.findById(existingCar.brand).exec()
+    return this.inTransaction(async (session) => {
+      const modelDoc = await this.findModelByIdentifier(identifier, session);
+      const nextProductType = normalizeProductType(dto.productType, modelDoc.productType || 'domestic');
+      const existingCar = modelDoc.car
+        ? await this.carModel.findById(modelDoc.car).session(session).exec()
         : null;
+      const existingBrand = modelDoc.brand
+        ? await this.brandModel.findById(modelDoc.brand).session(session).exec()
+        : existingCar?.brand
+          ? await this.brandModel.findById(existingCar.brand).session(session).exec()
+          : null;
 
-    const cleanBrandName =
-      String(dto.brandName ?? existingBrand?.name ?? '').trim() || 'عمومی';
+      const cleanBrandName = String(dto.brandName ?? existingBrand?.name ?? '').trim() || 'عمومی';
+      const cleanModelTitle = String(dto.title ?? dto.carName ?? modelDoc.title ?? '').trim() || modelDoc.title;
+      const cleanCarName = String(dto.carName ?? existingCar?.name ?? cleanModelTitle).trim() || cleanModelTitle;
 
-    const cleanModelTitle =
-      String(dto.title ?? dto.carName ?? modelDoc.title ?? '').trim() ||
-      modelDoc.title;
-
-    const cleanCarName =
-      String(dto.carName ?? existingCar?.name ?? cleanModelTitle).trim() ||
-      cleanModelTitle;
-
-    let brandDoc = existingBrand;
-    if (!brandDoc || brandDoc.name.trim() !== cleanBrandName) {
-      const foundBrand = await this.brandModel
-        .findOne({ name: cleanBrandName })
-        .exec();
-      if (foundBrand) {
-        brandDoc = foundBrand;
-      } else {
-        const brandSlug = await this.ensureUniqueSlug(
-          this.brandModel,
-          toSlug(cleanBrandName, 'brand'),
-        );
-        brandDoc = await this.brandModel.create({
-          name: cleanBrandName,
-          slug: brandSlug,
-          productType: nextProductType,
-          cars: [],
-          isActive: true,
-        });
+      let brandDoc = existingBrand;
+      if (!brandDoc || brandDoc.name.trim() !== cleanBrandName || brandDoc.productType !== nextProductType) {
+        brandDoc = await this.brandModel.findOne({ name: cleanBrandName, productType: nextProductType }).session(session).exec();
+        if (!brandDoc) {
+          const brandSlug = await this.ensureUniqueSlug(this.brandModel, toSlug(cleanBrandName, 'brand'), undefined, session);
+          [brandDoc] = await this.brandModel.create([{
+            name: cleanBrandName, slug: brandSlug, productType: nextProductType, cars: [], isActive: true,
+          }], { session });
+        }
       }
-    }
 
-    if (brandDoc.productType !== nextProductType) {
-      brandDoc.productType = nextProductType;
-      await brandDoc.save();
-    }
+      const category = await this.productTypeModel.findOne({ code: nextProductType }).session(session).exec();
+      if (!category) throw new BadRequestException('دسته‌بندی داخلی/وارداتی در سیستم تعریف نشده است');
+      await this.productTypeModel.updateOne(
+        { _id: category._id }, { $addToSet: { brands: brandDoc._id } }, { session },
+      ).exec();
 
-    await this.productTypeModel
-      .updateOne(
-        { code: nextProductType },
-        { $addToSet: { brands: brandDoc._id } },
-      )
-      .exec();
-
-    let carDoc = existingCar;
-    if (!carDoc) {
-      const foundCar = await this.carModel
-        .findOne({ name: cleanCarName, brand: brandDoc._id })
-        .exec();
-      if (foundCar) {
-        carDoc = foundCar;
+      let carDoc = existingCar;
+      if (!carDoc || String(carDoc.brand) !== String(brandDoc._id) || carDoc.name !== cleanCarName) {
+        carDoc = await this.carModel.findOne({ name: cleanCarName, brand: brandDoc._id }).session(session).exec();
+        if (!carDoc) {
+          const carSlug = await this.ensureUniqueSlug(this.carModel, toSlug(`${cleanBrandName}-${cleanCarName}`, 'car'), undefined, session);
+          [carDoc] = await this.carModel.create([{
+            brand: brandDoc._id, productType: nextProductType, name: cleanCarName,
+            slug: carSlug, models: [], isActive: true,
+          }], { session });
+        }
       } else {
-        const carSlug = await this.ensureUniqueSlug(
-          this.carModel,
-          toSlug(`${cleanBrandName}-${cleanCarName}`, 'car'),
-        );
-        carDoc = await this.carModel.create({
-          brand: brandDoc._id,
-          productType: nextProductType,
-          name: cleanCarName,
-          slug: carSlug,
-          models: [],
-          isActive: true,
-        });
+        await this.carModel.updateOne(
+          { _id: carDoc._id },
+          { $set: { name: cleanCarName, brand: brandDoc._id, productType: nextProductType } },
+          { session, runValidators: true },
+        ).exec();
       }
-    } else {
-      carDoc.name = cleanCarName;
-      carDoc.brand = brandDoc._id;
-      carDoc.productType = nextProductType;
-      await carDoc.save();
-    }
 
-    await this.brandModel
-      .updateOne({ _id: brandDoc._id }, { $addToSet: { cars: carDoc._id } })
-      .exec();
+      await this.brandModel.updateOne(
+        { _id: brandDoc._id }, { $addToSet: { cars: carDoc._id } }, { session },
+      ).exec();
 
-    modelDoc.brand = brandDoc._id;
-    modelDoc.car = carDoc._id;
-    modelDoc.productType = nextProductType;
-    modelDoc.title = cleanModelTitle;
-    if (typeof dto.year === 'number' && dto.year > 1900) {
-      modelDoc.year = dto.year;
-    }
+      if (modelDoc.car && String(modelDoc.car) !== String(carDoc._id)) {
+        await this.carModel.updateOne(
+          { _id: modelDoc.car }, { $pull: { models: modelDoc._id } }, { session },
+        ).exec();
+      }
 
-    await modelDoc.save();
+      const modelSet: Record<string, any> = {
+        brand: brandDoc._id,
+        car: carDoc._id,
+        productType: nextProductType,
+        title: cleanModelTitle,
+      };
+      if (typeof dto.year === 'number') modelSet.year = dto.year;
+      if (dto.externalCode !== undefined) {
+        const externalCode = dto.externalCode.trim();
+        if (externalCode) {
+          const collision = await this.carModelEntity.findOne({
+            externalCode, _id: { $ne: modelDoc._id },
+          }).session(session).select('_id').lean().exec();
+          if (collision) throw new BadRequestException('externalCode قبلاً برای مدل دیگری ثبت شده است');
+          modelSet.externalCode = externalCode;
+        }
+      }
+      const updatedModel = await this.carModelEntity.findByIdAndUpdate(
+        modelDoc._id, { $set: modelSet }, { new: true, runValidators: true, session },
+      ).exec();
+      if (!updatedModel) throw new NotFoundException('مدل خودرو یافت نشد');
 
-    await this.carModel
-      .updateOne({ _id: carDoc._id }, { $addToSet: { models: modelDoc._id } })
-      .exec();
+      await this.carModel.updateOne(
+        { _id: carDoc._id }, { $addToSet: { models: modelDoc._id } }, { session },
+      ).exec();
 
-    return {
-      ok: true,
-      model: {
-        _id: modelDoc._id,
-        externalCode: modelDoc.externalCode || null,
-        title: modelDoc.title,
-        carName: modelDoc.title,
-        brandName: brandDoc.name,
-        slug: modelDoc.slug,
-        productType: modelDoc.productType,
-        year: modelDoc.year,
-      },
-    };
+      return {
+        ok: true,
+        model: {
+          _id: updatedModel._id,
+          externalCode: updatedModel.externalCode || null,
+          title: updatedModel.title,
+          carName: carDoc.name,
+          brandName: brandDoc.name,
+          slug: updatedModel.slug,
+          productType: updatedModel.productType,
+          year: updatedModel.year,
+        },
+      };
+    });
   }
+
 }

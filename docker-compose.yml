@@ -4,6 +4,7 @@ services:
   mongodb:
     image: mongo:7.0
     container_name: mobinkhodro-mongodb
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
     restart: unless-stopped
     ports:
       - '27018:27017'
@@ -14,7 +15,7 @@ services:
     networks:
       - mobinkhodro-net
     healthcheck:
-      test: ['CMD', 'mongosh', '--eval', "db.adminCommand('ping')"]
+      test: ['CMD-SHELL', "mongosh --quiet --eval \"try { rs.status().ok } catch (e) { rs.initiate({_id:'rs0',members:[{_id:0,host:'mongodb:27017'}]}).ok }\" | grep -q 1"]
       interval: 10s
       timeout: 5s
       retries: 5

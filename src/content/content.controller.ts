@@ -10,6 +10,7 @@ import { Permission, UserRole } from '../users/enums/role.enum';
 import { ContentService } from './content.service';
 import { UpsertContentDto } from './dto/content.dto';
 import { UpsertHomeBannerDto } from './dto/upsert-home-banner.dto';
+import { UpsertHomeMediaDto } from './dto/upsert-home-media.dto';
 import { Content } from './schemas/content.schema';
 import { CreateContentFaqDto, UpdateContentQuestionDto } from './dto/content-question.dto';
 import { HomeBanner, HomeFeature, HomeMedia, HomeTestimonial } from './schemas/homepage.schema';
@@ -215,10 +216,45 @@ export class ContentController {
 
   @Post('admin/home/media')
   @UseGuards(JwtAuthGuard, RolesGuard) @Roles(...ADMIN_ROLES) @Permissions(Permission.HOME_MEDIA_MANAGE) @ApiBearerAuth()
-  async saveHomeMedia(@Body() body: any) {
-    const slug = String(body?.slug || '').trim(), name = String(body?.name || '').trim();
-    if (!slug || !name || !String(body?.logo || '').trim() || !String(body?.url || '').trim()) throw new BadRequestException('شناسه، نام رسانه، تصویر و لینک خبر الزامی است');
-    return this.media.findOneAndUpdate({ slug }, { $set: { slug, name, logo: String(body.logo), url: String(body.url), order: Number(body?.order) || 0, isActive: body?.isActive !== false } }, { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }).lean();
+  @ApiBody({ type: UpsertHomeMediaDto })
+  @ApiOperation({ summary: 'ایجاد یا ویرایش رسانه صفحه اصلی؛ لینک خبر اختیاری است و پسوند لوگو حفظ می‌شود' })
+  async saveHomeMedia(@Body() body: UpsertHomeMediaDto) {
+    const slug = String(body?.slug || '').trim();
+    const name = String(body?.name || '').trim();
+    // Accept both the canonical `logo` field and the legacy shared-form `image` field.
+    // Store the exact path sent by the admin; never infer or rewrite its extension.
+    const logo = String(body?.logo || body?.image || '').trim();
+
+    if (!slug || !name || !logo) {
+      throw new BadRequestException('شناسه، نام رسانه و تصویر لوگو الزامی است');
+    }
+
+    const rawUrl = body?.url !== undefined ? body.url : body?.link;
+    const url = rawUrl === undefined ? undefined : String(rawUrl || '').trim();
+
+    // Links may be empty (a logo-only media mention), absolute HTTP(S), or an
+    // application-relative path. Reject executable/unknown protocols.
+    if (url && !url.startsWith('/') && !/^https?:\/\//i.test(url)) {
+      throw new BadRequestException('لینک رسانه باید آدرس HTTP(S) یا مسیر داخلی معتبر باشد');
+    }
+    if (url?.startsWith('//')) {
+      throw new BadRequestException('لینک رسانه نامعتبر است');
+    }
+
+    const update: Record<string, any> = {
+      slug,
+      name,
+      logo,
+      order: body?.order !== undefined ? Number(body.order) : 0,
+      isActive: body?.isActive !== false,
+    };
+    if (url !== undefined) update.url = url;
+
+    return this.media.findOneAndUpdate(
+      { slug },
+      { $set: update },
+      { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true },
+    ).lean();
   }
 
   @Delete('admin/home/media/:id')

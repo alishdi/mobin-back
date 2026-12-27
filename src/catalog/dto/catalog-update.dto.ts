@@ -86,9 +86,9 @@ export class UpdateModelStatusDto {
 }
 
 export class UpdateModelPriceDto {
-  @ApiProperty({ example: 15000000000 })
+  @ApiProperty({ example: 15000000000, description: 'قیمت صحیح و غیرمنفی بر حسب تومان' })
   @Type(() => Number)
-  @IsNumber()
+  @IsInt()
   @Min(0)
   price: number;
 }
@@ -102,21 +102,21 @@ export class ExternalTierInputDto {
 
   @ApiProperty({ example: 190000000 })
   @Type(() => Number)
-  @IsNumber()
+  @IsInt()
   @Min(0)
   monthlyInstallment: number;
 
   @ApiPropertyOptional({ default: 0 })
   @IsOptional()
   @Type(() => Number)
-  @IsNumber()
+  @IsInt()
   @Min(0)
   secondDownPaymentAfter2Months?: number;
 
   @ApiPropertyOptional({ default: 0 })
   @IsOptional()
   @Type(() => Number)
-  @IsNumber()
+  @IsInt()
   @Min(0)
   secondDownPaymentAfter7Months?: number;
 }
@@ -124,21 +124,21 @@ export class ExternalTierInputDto {
 export class UpsertInstallmentPlanDto {
   @ApiProperty({ example: 3500000000 })
   @Type(() => Number)
-  @IsNumber()
+  @IsInt()
   @Min(0)
   firstDownPayment: number;
 
   @ApiPropertyOptional({ default: 0 })
   @IsOptional()
   @Type(() => Number)
-  @IsNumber()
+  @IsInt()
   @Min(0)
   secondDownPaymentAfter2Months?: number;
 
   @ApiPropertyOptional({ default: 0 })
   @IsOptional()
   @Type(() => Number)
-  @IsNumber()
+  @IsInt()
   @Min(0)
   secondDownPaymentAfter7Months?: number;
 
@@ -183,7 +183,7 @@ export class BulkSyncItemDto {
   @ApiPropertyOptional()
   @IsOptional()
   @Type(() => Number)
-  @IsNumber()
+  @IsInt()
   @Min(0)
   price?: number;
 
@@ -212,6 +212,44 @@ export class BulkCatalogSyncDto {
   items: BulkSyncItemDto[];
 }
 
+
+
+export class CreateExternalModelDto {
+  @ApiProperty({ enum: ['domestic', 'imported'] })
+  @IsEnum(['domestic', 'imported'])
+  productType: 'domestic' | 'imported';
+
+  @ApiProperty({ example: 'KMC' })
+  @IsString()
+  @IsNotEmpty()
+  @Transform(({ value }) => String(value || '').trim())
+  brandName: string;
+
+  @ApiProperty({ example: 'J7' })
+  @IsString()
+  @IsNotEmpty()
+  @Transform(({ value }) => String(value || '').trim())
+  carName: string;
+
+  @ApiProperty({ example: 'KMC J7 اتوماتیک ۱۴۰۴' })
+  @IsString()
+  @IsNotEmpty()
+  @Transform(({ value }) => String(value || '').trim())
+  title: string;
+
+  @ApiProperty({ example: 2025 })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1900)
+  @Max(2100)
+  year: number;
+
+  @ApiPropertyOptional({ example: 'CEO-KMC-J7-1404' })
+  @IsOptional()
+  @Transform(toOptionalString)
+  @IsString()
+  externalCode?: string;
+}
 
 export class ExternalCategoryDto {
   @ApiProperty({ enum: ['domestic', 'imported'] })

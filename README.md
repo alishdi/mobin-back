@@ -41,3 +41,28 @@
 - The catalog seed currently prepares 22 brands and 72 vehicle models with installment plans.
 
 The seed is idempotent: rerunning it updates records by their stable `type + slug` or testimonial `slug` keys rather than creating duplicates.
+
+
+## MongoDB transactions (required)
+
+This backend uses multi-document MongoDB transactions for external catalog mutations,
+price + price-history updates, model creation/relinking, installment-plan writes and
+all-or-nothing bulk sync. MongoDB must run as a replica set or sharded cluster.
+The application checks the topology during startup and fails fast on standalone MongoDB.
+
+For local Docker development, `docker-compose.yml` starts MongoDB as replica set `rs0`
+and initializes it through the healthcheck. Copy `.env.example` to `.env` and use:
+
+```env
+MONGO_URI=mongodb://127.0.0.1:27018/mobinkhodro?replicaSet=rs0&directConnection=true
+```
+
+If the backend runs inside the same Docker network, use
+`mongodb://mongodb:27017/mobinkhodro?replicaSet=rs0`.
+
+**Existing local MongoDB volume:** changing the container command does not automatically
+convert an already initialized standalone database into a replica set. Back up data
+before changing topology. For an existing volume, initialize the replica set explicitly
+or migrate to a replica-set deployment; do not delete the volume as a shortcut.
+
+See `INTEGRATION_API.md` for transaction guarantees and the atomicity acceptance checklist.

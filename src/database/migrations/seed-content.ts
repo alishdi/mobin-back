@@ -490,13 +490,25 @@ async function main(): Promise<void> {
     'HomeMedia', new Schema({ slug: { type: String, required: true, unique: true }, name: String, logo: String, url: String, order: Number, isActive: Boolean }, { timestamps: true, collection: 'homemedia' }),
   );
   const homeMedia = [
-    { slug: 'asr-iran', name: 'عصر ایران', logo: '/content/media/asr-iran.svg', url: '', order: 1, isActive: true },
+    { slug: 'asr-iran', name: 'عصر ایران', logo: '/content/media/asr-iran.jpg', url: '', order: 1, isActive: true },
     { slug: 'ilna', name: 'ایلنا', logo: '/content/media/ilna.svg', url: '', order: 2, isActive: true },
     { slug: 'tabnak', name: 'تابناک', logo: '/content/media/tabnak.svg', url: '', order: 3, isActive: true },
   ];
   for (const item of homeMedia) {
     const now = new Date();
-    await HomeMediaModel.collection.updateOne({ slug: item.slug }, { $setOnInsert: { ...item, createdAt: now, updatedAt: now } }, { upsert: true });
+    // Backfill only the previous hard-coded default path. Never overwrite a
+    // logo path that an administrator has customized in the CMS.
+    if (item.slug === 'asr-iran') {
+      await HomeMediaModel.collection.updateOne(
+        { slug: item.slug, logo: '/content/media/asr-iran.svg' },
+        { $set: { logo: item.logo, updatedAt: now } },
+      );
+    }
+    await HomeMediaModel.collection.updateOne(
+      { slug: item.slug },
+      { $setOnInsert: { ...item, createdAt: now, updatedAt: now } },
+      { upsert: true },
+    );
   }
 
   // بنر اصلی و سکشن‌های زیر بنر؛ محتوای آن‌ها از API خوانده می‌شود و قابل ویرایش از پنل است.

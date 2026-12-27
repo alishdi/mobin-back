@@ -37,6 +37,7 @@ export enum Permission {
   FOOTER_MANAGE = 'footer:manage',
   API_KEY_MANAGE = 'api_key:manage',
   SEO_MANAGE = 'seo:manage',
+  CONSULTATION_MANAGE = 'consultation:manage',
 }
 
 export const ALL_PERMISSIONS = Object.values(Permission);

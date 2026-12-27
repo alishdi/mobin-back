@@ -162,3 +162,11 @@ npm run seed:content
 `seed:content` initializes the three branch records if absent, adds Google Maps search links when those fields are empty, removes the obsolete `mapImage` field from existing seeded branch records, corrects the old Alborz city label from `عظیمیه` to `کرج`, backfills the supplied mobile banner when the old default is still present, expands the untouched default Contact Us page with full branch addresses and phone numbers, adds structured homepage purchase steps when missing, and removes the retired loan page. Existing non-empty administrator-managed map links, banner, and description values are preserved. The mobile banner artwork is bundled at `uploads/homepage-main-banner-mobile.webp`; the desktop slot keeps the previous `/mobin-home-hero.webp` asset until a new desktop-specific image is uploaded. `seed:catalog` removes the retired loan-calculator link from existing footer records without overwriting other footer customizations.
 
 Swagger: `/api/docs`
+
+
+## Homepage CMS compatibility correction (2026-12-27)
+
+- `POST /api/v1/admin/home/banner` accepts the known shared-editor fields and GET response metadata, but persists only banner-specific fields. Unknown properties remain rejected by the global validation pipe.
+- `POST /api/v1/admin/home/media` accepts logo-only media records; `url`/`link` is optional. The exact `logo`/`image` path is persisted without extension rewriting.
+- The Asr Iran default seed path is `/content/media/asr-iran.jpg`; the seed only migrates the old untouched `.svg` default and preserves administrator-customized paths.
+- See `HOMEPAGE_ADMIN_FIX.md` for details.

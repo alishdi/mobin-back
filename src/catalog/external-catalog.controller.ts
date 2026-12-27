@@ -32,6 +32,7 @@ import {
   CreateExternalBrandDto,
   CreateExternalCarDto,
   UpsertInstallmentPlanDto,
+  CreateExternalModelDto,
 } from './dto/catalog-update.dto';
 import { JwtAuthGuard } from '@/auth/guards/jwt-auth.guard';
 import { RolesGuard } from '@/auth/guards/roles.guard';
@@ -109,7 +110,7 @@ export class ExternalCatalogController {
 
   @Post('models')
   @ApiOperation({ summary: 'ایجاد مدل خودرو و ایجاد خودکار برند/خودرو در صورت نبودن' })
-  createModel(@Body() dto: UpdateModelDetailsDto & { year: number; externalCode?: string }) { return this.service.createModel(dto); }
+  createModel(@Body() dto: CreateExternalModelDto) { return this.service.createModel(dto); }
 
   @Get('models')
   @ApiQuery({ name: 'search', required: false, type: String })
@@ -150,7 +151,7 @@ export class ExternalCatalogController {
   }
 
   @Patch('models/:identifier/price')
-  @ApiOperation({ summary: 'تغییر قیمت اصلی خودرو که در سایت نمایش داده می‌شود' })
+  @ApiOperation({ summary: 'تغییر اتمیک قیمت اصلی سایت همراه با ثبت تاریخچه در یک تراکنش' })
   updatePrice(
     @Param('identifier') identifier: string,
     @Body() dto: UpdateModelPriceDto,
@@ -180,12 +181,13 @@ export class ExternalCatalogController {
 
 
   @Put('models/:identifier/installment-plan')
-  @ApiOperation({ summary: 'ثبت یا بروزرسانی طرح اقساط مدل خودرو' })
+  @ApiOperation({ summary: 'ثبت یا بروزرسانی اتمیک طرح اقساط مدل خودرو' })
   upsertInstallmentPlan(@Param('identifier') identifier: string, @Body() dto: UpsertInstallmentPlanDto) {
     return this.service.upsertExternalInstallmentPlan(identifier, dto);
   }
 
   @Post('bulk-sync')
+  @ApiOperation({ summary: 'همگام‌سازی گروهی اتمیک؛ همه آیتم‌ها با هم Commit یا همگی Rollback می‌شوند' })
   bulkSync(@Body() dto: BulkCatalogSyncDto, @Req() req: any) {
     const actor = String(req?.externalClient?.name || req?.externalClient?.keyPrefix || 'external-api');
     return this.service.bulkSync(dto, actor);
